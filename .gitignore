@@ -4,6 +4,20 @@
 /build/
 /target/
 
+# Web build and dependencies
+/node_modules/
+/dist/
+*.tsbuildinfo
+/.vite/
+/coverage/
+/test-results/
+/playwright-report/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
 # IDE and operating system files
 /.idea/
 .DS_Store
