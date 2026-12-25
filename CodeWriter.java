@@ -4,6 +4,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.font.FontRenderContext;
@@ -50,6 +52,7 @@ public class AnimatedCodeWriter extends JFrame {
     private JPanel mainPanel;
     private JPanel codeInputPanel;
     private JPanel whiteboardOuterPanel;
+    private JSplitPane editorBoardSplitPane;
 
     private boolean isWhiteboardMaximized = false;
     private JButton maximizeButton;
@@ -80,6 +83,19 @@ public class AnimatedCodeWriter extends JFrame {
     private boolean isPaused = false;
 
     private double writingSpeed = 1.0;
+    private HandVisualMode handVisualMode = HandVisualMode.HAND_WITH_MARKER;
+
+    private enum HandVisualMode {
+        HAND_WITH_MARKER("Hand with Marker"),
+        MARKER_ONLY("Marker only"),
+        NOTHING("Nothing");
+
+        final String label;
+
+        HandVisualMode(String label) {
+            this.label = label;
+        }
+    }
 
     // Continuous stroke-level progress for realistic handwriting
     private double writingCursor = 0.0;
@@ -394,9 +410,7 @@ public class AnimatedCodeWriter extends JFrame {
 
         add(header, BorderLayout.NORTH);
 
-        mainPanel = new JPanel(
-                new GridLayout(1, 2, 12, 0)
-        );
+        mainPanel = new JPanel(new BorderLayout());
 
         mainPanel.setBackground(
                 new Color(235, 240, 247)
@@ -410,9 +424,20 @@ public class AnimatedCodeWriter extends JFrame {
 
         whiteboardOuterPanel = createWhiteboardPanel();
 
-        mainPanel.add(codeInputPanel);
+        editorBoardSplitPane = new JSplitPane(
+                JSplitPane.HORIZONTAL_SPLIT,
+                codeInputPanel,
+                whiteboardOuterPanel
+        );
+        editorBoardSplitPane.setContinuousLayout(true);
+        editorBoardSplitPane.setResizeWeight(0.5);
+        editorBoardSplitPane.setDividerSize(8);
+        editorBoardSplitPane.setBorder(null);
+        editorBoardSplitPane.setDividerLocation(0.5);
+        codeInputPanel.setMinimumSize(new Dimension(300, 200));
+        whiteboardOuterPanel.setMinimumSize(new Dimension(400, 200));
 
-        mainPanel.add(whiteboardOuterPanel);
+        mainPanel.add(editorBoardSplitPane, BorderLayout.CENTER);
 
         add(mainPanel, BorderLayout.CENTER);
 
@@ -633,7 +658,7 @@ public class AnimatedCodeWriter extends JFrame {
         boardScrollPane = new JScrollPane(
                 whiteboard,
                 JScrollPane.VERTICAL_SCROLLBAR_ALWAYS,
-                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+                JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
         );
 
         boardScrollPane.setBorder(
@@ -649,6 +674,14 @@ public class AnimatedCodeWriter extends JFrame {
         boardScrollPane.getVerticalScrollBar().setUnitIncrement(
                 25
         );
+        Timer resizeTimer = new Timer(120, e -> whiteboard.rebuildPlacements());
+        resizeTimer.setRepeats(false);
+        boardScrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                resizeTimer.restart();
+            }
+        });
 
         JPanel northPart = new JPanel(
                 new BorderLayout(0, 6)
@@ -678,24 +711,18 @@ public class AnimatedCodeWriter extends JFrame {
 
         if (isWhiteboardMaximized) {
 
-            mainPanel.setLayout(new BorderLayout());
+            editorBoardSplitPane.setLeftComponent(null);
+            editorBoardSplitPane.setRightComponent(null);
 
-            mainPanel.add(
-                    whiteboardOuterPanel,
-                    BorderLayout.CENTER
-            );
+            mainPanel.add(whiteboardOuterPanel, BorderLayout.CENTER);
 
             maximizeButton.setText("RESTORE");
 
         } else {
 
-            mainPanel.setLayout(
-                    new GridLayout(1, 2, 12, 0)
-            );
-
-            mainPanel.add(codeInputPanel);
-
-            mainPanel.add(whiteboardOuterPanel);
+            editorBoardSplitPane.setLeftComponent(codeInputPanel);
+            editorBoardSplitPane.setRightComponent(whiteboardOuterPanel);
+            mainPanel.add(editorBoardSplitPane, BorderLayout.CENTER);
 
             maximizeButton.setText("MAXIMIZE");
         }
@@ -852,6 +879,32 @@ public class AnimatedCodeWriter extends JFrame {
         speedPanel.add(speedInput);
         speedPanel.add(speedLabel);
 
+        JComboBox<HandVisualMode> handVisualBox = new JComboBox<>(HandVisualMode.values());
+        handVisualBox.setSelectedItem(handVisualMode);
+        handVisualBox.setToolTipText("Animation pointer");
+        handVisualBox.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(
+                    JList<?> list,
+                    Object value,
+                    int index,
+                    boolean isSelected,
+                    boolean cellHasFocus
+            ) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof HandVisualMode mode) {
+                    setText(mode.label);
+                }
+                return this;
+            }
+        });
+        handVisualBox.addActionListener(e -> {
+            handVisualMode = (HandVisualMode) handVisualBox.getSelectedItem();
+            whiteboard.repaint();
+        });
+        speedPanel.add(new JLabel("Pointer:"));
+        speedPanel.add(handVisualBox);
+
         // PROGRESS
         JPanel progressPanel = new JPanel(
                 new BorderLayout(10, 3)
@@ -928,9 +981,8 @@ public class AnimatedCodeWriter extends JFrame {
 
     private JPanel createDrawingToolbar() {
 
-        JPanel toolbar = new JPanel(
-                new FlowLayout(FlowLayout.CENTER, 6, 0)
-        );
+        JPanel toolbar = new JPanel();
+        toolbar.setLayout(new BoxLayout(toolbar, BoxLayout.Y_AXIS));
 
         toolbar.setOpaque(false);
 
@@ -980,25 +1032,29 @@ public class AnimatedCodeWriter extends JFrame {
         clearDrawingsButton.setIcon(new BoardIcon("CLEAR"));
 
         // Rows so the toolbar fits beside the writing board
-        JPanel shapeRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        JPanel shapeRow = new JPanel(new WrapLayout(FlowLayout.CENTER, 6, 0));
         shapeRow.setOpaque(false);
+        shapeRow.setAlignmentX(Component.CENTER_ALIGNMENT);
         shapeRow.add(shapeChooser);
         shapeRow.add(addShapeButton);
         shapeRow.add(clearDrawingsButton);
 
-        JPanel imageRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        JPanel imageRow = new JPanel(new WrapLayout(FlowLayout.CENTER, 6, 0));
         imageRow.setOpaque(false);
+        imageRow.setAlignmentX(Component.CENTER_ALIGNMENT);
         imageRow.add(bwImageButton);
         imageRow.add(animatedImageButton);
         imageRow.add(uploadImagesButton);
 
         // Pen tools: choose a tool, then draw or type with the mouse
-        JPanel toolRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        JPanel toolRow = new JPanel(new WrapLayout(FlowLayout.CENTER, 6, 0));
         toolRow.setOpaque(false);
+        toolRow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         // Drag-out shapes, plus undo / redo / save
-        JPanel shapeToolRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        JPanel shapeToolRow = new JPanel(new WrapLayout(FlowLayout.CENTER, 6, 0));
         shapeToolRow.setOpaque(false);
+        shapeToolRow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         ButtonGroup toolGroup = new ButtonGroup();
 
@@ -1061,8 +1117,9 @@ public class AnimatedCodeWriter extends JFrame {
         });
 
         // Pen width, text font and text size, then Word-style bold / italic / underline
-        JPanel styleRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        JPanel styleRow = new JPanel(new WrapLayout(FlowLayout.CENTER, 6, 0));
         styleRow.setOpaque(false);
+        styleRow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         JComboBox<Integer> widthBox = new JComboBox<>(new Integer[]{1, 2, 3, 4, 6, 8, 12, 16});
         widthBox.setSelectedItem(penWidth);
@@ -1128,7 +1185,6 @@ public class AnimatedCodeWriter extends JFrame {
         });
         styleRow.add(presetBox);
 
-        toolbar.setLayout(new GridLayout(5, 1, 0, 4));
         toolbar.add(shapeRow);
         toolbar.add(imageRow);
         toolbar.add(toolRow);
@@ -1261,6 +1317,76 @@ public class AnimatedCodeWriter extends JFrame {
 
     private void redoBoard() {
         progressLabel.setText(whiteboard.redo() ? "Redo" : "Nothing to redo");
+    }
+
+    private static class WrapLayout extends FlowLayout {
+
+        WrapLayout(int alignment, int hgap, int vgap) {
+            super(alignment, hgap, vgap);
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(Container target) {
+            return layoutSize(target, true);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container target) {
+            Dimension size = layoutSize(target, false);
+            size.width -= getHgap() + 1;
+            return size;
+        }
+
+        private Dimension layoutSize(Container target, boolean preferred) {
+            synchronized (target.getTreeLock()) {
+                int availableWidth = target.getWidth();
+                if (availableWidth <= 0 && target.getParent() != null) {
+                    availableWidth = target.getParent().getWidth();
+                }
+
+                Insets insets = target.getInsets();
+                int maxRowWidth = availableWidth > 0
+                        ? availableWidth - insets.left - insets.right - getHgap() * 2
+                        : Integer.MAX_VALUE;
+                int rowWidth = 0;
+                int rowHeight = 0;
+                int totalWidth = 0;
+                int totalHeight = 0;
+
+                for (Component component : target.getComponents()) {
+                    if (!component.isVisible()) {
+                        continue;
+                    }
+
+                    Dimension size = preferred
+                            ? component.getPreferredSize()
+                            : component.getMinimumSize();
+                    int nextWidth = rowWidth == 0 ? size.width : rowWidth + getHgap() + size.width;
+                    if (rowWidth > 0 && nextWidth > maxRowWidth) {
+                        totalWidth = Math.max(totalWidth, rowWidth);
+                        totalHeight += rowHeight + getVgap();
+                        rowWidth = 0;
+                        rowHeight = 0;
+                    }
+
+                    if (rowWidth > 0) {
+                        rowWidth += getHgap();
+                    }
+                    rowWidth += size.width;
+                    rowHeight = Math.max(rowHeight, size.height);
+                }
+
+                totalWidth = Math.max(totalWidth, rowWidth);
+                if (rowHeight > 0) {
+                    totalHeight += rowHeight;
+                }
+
+                return new Dimension(
+                        totalWidth + insets.left + insets.right + getHgap() * 2,
+                        totalHeight + insets.top + insets.bottom
+                );
+            }
+        }
     }
 
     // Saves the digital board (ink, fills, text and drawn shapes) as a PNG picture
@@ -2569,11 +2695,12 @@ public class AnimatedCodeWriter extends JFrame {
 
             String[] lines = boardCode.split("\n", -1);
 
-            int widthSource = getWidth() > 0
-                    ? getWidth()
-                    : (boardScrollPane != null && boardScrollPane.getViewport().getWidth() > 0
-                    ? boardScrollPane.getViewport().getWidth()
-                    : 720);
+            int viewportWidth = boardScrollPane == null
+                    ? 0
+                    : boardScrollPane.getViewport().getWidth();
+            int widthSource = viewportWidth > 0
+                    ? (int) Math.round(viewportWidth / zoom)
+                    : (getWidth() > 0 ? (int) Math.round(getWidth() / zoom) : 720);
 
             int availableWidth = Math.max(120, widthSource - LEFT_MARGIN - 35);
 
@@ -2817,7 +2944,7 @@ public class AnimatedCodeWriter extends JFrame {
 
         void setZoom(double value) {
             zoom = value;
-            updatePreferredSize();
+            rebuildPlacements();
             repaint();
         }
 
@@ -3162,7 +3289,13 @@ public class AnimatedCodeWriter extends JFrame {
                 }
 
                 if (handPosition != null) {
-                    drawHand(g2, handPosition.x, handPosition.y);
+                    switch (handVisualMode) {
+                        case HAND_WITH_MARKER -> drawHand(g2, handPosition.x, handPosition.y);
+                        case MARKER_ONLY -> drawMarker(g2, handPosition.x, handPosition.y);
+                        case NOTHING -> {
+                            // Keep the writing animation visible without a moving pointer.
+                        }
+                    }
                 }
 
             } finally {
@@ -3344,6 +3477,29 @@ public class AnimatedCodeWriter extends JFrame {
             g2.scale(HAND_SCALE, HAND_SCALE);
 
             g2.drawImage(HAND_IMAGE, 0, 0, null);
+
+            g2.setTransform(old);
+        }
+
+        private void drawMarker(Graphics2D g2, double tipX, double tipY) {
+
+            AffineTransform old = g2.getTransform();
+            g2.translate(tipX, tipY);
+            g2.rotate(-Math.PI / 4);
+
+            g2.setColor(new Color(45, 50, 58));
+            g2.fillRoundRect(-4, -24, 8, 19, 4, 4);
+
+            g2.setColor(new Color(230, 75, 65));
+            g2.fillRect(-3, -20, 6, 3);
+
+            Polygon nib = new Polygon(
+                    new int[]{-4, 4, 0},
+                    new int[]{-5, -5, 0},
+                    3
+            );
+            g2.setColor(new Color(45, 50, 58));
+            g2.fillPolygon(nib);
 
             g2.setTransform(old);
         }

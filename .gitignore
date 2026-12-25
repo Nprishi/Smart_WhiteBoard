@@ -1,0 +1,10 @@
+# Java build output
+*.class
+/out/
+/build/
+/target/
+
+# IDE and operating system files
+/.idea/
+.DS_Store
+Thumbs.db
